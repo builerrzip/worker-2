@@ -1,6 +1,8 @@
-# Dibuat oleh Apk Builder. Jangan ubah nama file, aplikasi memanggil workflow ini lewat API.
-name: "APKB v2 slot 000"
-run-name: "apkb ${{ inputs.job_id }} slot 000 v2"
+# Dibuat oleh Apk Builder. Satu workflow untuk semua jenis build dan semua versi.
+# Jangan ubah nama file (build.yml), aplikasi memanggilnya lewat API. Versi alat (Java, Flutter, Gradle, AGP)
+# dipilih lewat input "ver" dari .apkb/versions.json, jadi workflow cadangan cukup memanggil file ini dengan ver lain.
+name: "Apk Builder build"
+run-name: "apkb ${{ inputs.job_id }} s${{ inputs.slot }} ${{ inputs.ver }}"
 
 on:
   workflow_dispatch:
@@ -19,6 +21,16 @@ on:
         required: false
         default: "release"
         type: string
+      ver:
+        description: "Versi alat build (kunci di .apkb/versions.json)"
+        required: false
+        default: "v1"
+        type: string
+      slot:
+        description: "Nomor slot rantai cadangan"
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: read
@@ -30,10 +42,8 @@ jobs:
     timeout-minutes: 45
     env:
       JOB_ID: ${{ inputs.job_id }}
-      APKB_VER: "v2"
-      APKB_SLOT: "000"
-      APKB_GRADLE: "9.3.1"
-      APKB_AGP: "9.1.1"
+      APKB_VER: ${{ inputs.ver }}
+      APKB_SLOT: ${{ inputs.slot }}
     steps:
       - name: Checkout builder
         uses: actions/checkout@v4
@@ -61,21 +71,21 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ steps.cfg.outputs.java }}
 
       - name: Setup Flutter
         if: steps.cfg.outputs.flutter == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-
+          flutter-version: ${{ steps.cfg.outputs.flutter_version }}
           cache: true
 
       - name: Setup Gradle
         if: steps.cfg.outputs.gradle == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
+          gradle-version: ${{ steps.cfg.outputs.gradle_version }}
 
       - name: Android SDK
         run: bash .apkb/build.sh sdk

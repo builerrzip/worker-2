@@ -54,14 +54,38 @@ load_cfg() {
 
 # ---------------------------------------------------------------- prepare
 prepare() {
-  local fl=false gr=false
+  local fl=false gr=false ver vf java fver gver agp
   case "$TYPE:$ENGINE" in html:flutter | web:flutter | flutter:*) fl=true ;; esac
   case "$TYPE:$ENGINE" in html:native | web:native | native:*) gr=true ;; esac
+
+  # versi alat dibaca dari .apkb/versions.json berdasarkan input "ver"
+  vf=".apkb/versions.json"
+  ver="${APKB_VER:-v1}"
+  [[ "$ver" =~ ^[A-Za-z0-9._-]{1,16}$ ]] || die "nama versi tidak valid"
+  [ -f "$vf" ] || die "versions.json tidak ada. Pasang ulang workflow dari aplikasi."
+  if ! jq -e --arg v "$ver" '.[$v] | type == "object"' "$vf" > /dev/null 2>&1; then
+    log "versi $ver tidak ada di versions.json, memakai yang pertama"
+    ver="$(jq -r 'keys_unsorted[0]' "$vf")"
+  fi
+  java="$(jq -r --arg v "$ver" '.[$v].java // "17"' "$vf")"
+  fver="$(jq -r --arg v "$ver" '.[$v].flutter // "stable"' "$vf")"
+  gver="$(jq -r --arg v "$ver" '.[$v].gradle // "8.9"' "$vf")"
+  agp="$(jq -r --arg v "$ver" '.[$v].agp // "8.5.2"' "$vf")"
+  [[ "$java" =~ ^[0-9]{2}$ ]] || die "versi Java tidak valid: $java"
+  [[ "$fver" =~ ^(stable|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "versi Flutter tidak valid: $fver"
+  [[ "$gver" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "versi Gradle tidak valid: $gver"
+  [[ "$agp" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "versi AGP tidak valid: $agp"
+  [ "$fver" = stable ] && fver=""
+
   {
     echo "flutter=$fl"
     echo "gradle=$gr"
+    echo "java=$java"
+    echo "flutter_version=$fver"
+    echo "gradle_version=$gver"
   } >> "${GITHUB_OUTPUT:-/dev/stdout}"
-  log "job=$JOB_ID type=$TYPE engine=$ENGINE mode=$MODE flutter=$fl gradle=$gr"
+  echo "APKB_AGP=$agp" >> "${GITHUB_ENV:-/dev/null}"
+  log "job=$JOB_ID ver=$ver type=$TYPE engine=$ENGINE mode=$MODE java=$java flutter=${fver:-stable} gradle=$gver agp=$agp"
 }
 
 # -------------------------------------------------------------------- sdk
@@ -344,10 +368,35 @@ publish() {
     --title "$title" --notes "Dibuat oleh Apk Builder. Job $JOB_ID" --prerelease
   # hapus sumber sementara kalau ada
   gh release delete "src-$JOB_ID" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag > /dev/null 2>&1 || true
+  # salinan kedua di branch apkb-jobs supaya web bisa mengunduh tanpa terhalang CORS (maks 95 MB)
+  mirror_apk "${files[0]}" || echo "::warning::salinan APK untuk unduhan web dilewati"
+}
+
+# Menaruh APK di branch apkb-jobs pada apk/<job>.apk. API contents GitHub boleh dibaca dari browser,
+# sedangkan alamat unduhan release dialihkan ke host lain dan sering ditolak browser.
+mirror_apk() {
+  local f="$1" size dir i
+  size="$(stat -c %s "$f")"
+  if [ "$size" -gt $((95 * 1024 * 1024)) ]; then echo "APK $((size / 1048576)) MB melewati batas 95 MB, hanya tersedia di release"; return 0; fi
+  local auth; auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+  local url="https://github.com/$GITHUB_REPOSITORY.git"
+  for i in 1 2 3 4 5; do
+    dir="$(mktemp -d)"
+    if git -c http.extraheader="$auth" clone --quiet --depth 1 --branch apkb-jobs "$url" "$dir" 2> /dev/null; then :; else
+      git init --quiet "$dir" && git -C "$dir" checkout --quiet -b apkb-jobs && git -C "$dir" remote add origin "$url"
+    fi
+    mkdir -p "$dir/apk" && cp "$f" "$dir/apk/$JOB_ID.apk"
+    git -C "$dir" add apk
+    git -C "$dir" -c user.name="apk-builder" -c user.email="apk-builder@users.noreply.github.com" commit --quiet -m "apk $JOB_ID" || return 0
+    if git -C "$dir" -c http.extraheader="$auth" push --quiet origin apkb-jobs 2> /dev/null; then rm -rf "$dir"; return 0; fi
+    rm -rf "$dir"; sleep $((i * 3))
+  done
+  return 1
 }
 
 clean() {
   command -v gh > /dev/null || return 0
+  prune_mirror
   local cutoff tag ts t
   cutoff="$(date -u -d '14 days ago' +%s)"
   gh release list --repo "$GITHUB_REPOSITORY" --limit 300 --json tagName,createdAt \
@@ -358,6 +407,23 @@ clean() {
         gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
       fi
     done
+}
+
+# salinan APK di branch dibuang setelah 14 hari, sama seperti release
+prune_mirror() {
+  local auth dir f n=0 cutoff; cutoff="$(date -u -d '14 days ago' +%s)"
+  auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+  dir="$(mktemp -d)"
+  git -c http.extraheader="$auth" clone --quiet --branch apkb-jobs "https://github.com/$GITHUB_REPOSITORY.git" "$dir" 2> /dev/null || return 0
+  for f in "$dir"/apk/*.apk; do
+    [ -f "$f" ] || continue
+    [ "$(git -C "$dir" log -1 --format=%ct -- "apk/$(basename "$f")")" -lt "$cutoff" ] && { git -C "$dir" rm --quiet "apk/$(basename "$f")"; n=$((n + 1)); }
+  done
+  if [ "$n" -gt 0 ]; then
+    git -C "$dir" -c user.name="apk-builder" -c user.email="apk-builder@users.noreply.github.com" commit --quiet -m "prune apk" &&
+      git -C "$dir" -c http.extraheader="$auth" push --quiet origin apkb-jobs 2> /dev/null || true
+  fi
+  rm -rf "$dir"
 }
 
 case "$CMD" in
