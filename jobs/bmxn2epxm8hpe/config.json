@@ -1,0 +1,30 @@
+{
+  "type": "html",
+  "engine": "native",
+  "mode": "release",
+  "appName": "Apk builder(apk version)",
+  "pkg": "com.apkbuilder.apkbuilderapkversion",
+  "versionName": "1.0.0",
+  "versionCode": "1",
+  "url": "",
+  "watermark": false,
+  "orientation": "auto",
+  "fullscreen": true,
+  "icon": true,
+  "renameApp": false,
+  "permissions": [
+    "ACCESS_NETWORK_STATE",
+    "ACCESS_WIFI_STATE",
+    "VIBRATE",
+    "WAKE_LOCK",
+    "POST_NOTIFICATIONS",
+    "CAMERA",
+    "RECORD_AUDIO",
+    "MODIFY_AUDIO_SETTINGS",
+    "ACCESS_FINE_LOCATION",
+    "ACCESS_COARSE_LOCATION",
+    "READ_MEDIA_IMAGES",
+    "READ_MEDIA_VIDEO",
+    "READ_MEDIA_AUDIO"
+  ]
+}
