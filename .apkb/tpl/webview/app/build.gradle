@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.apkb.shell'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "@@PKG@@"
+        minSdk 26
+        targetSdk 34
+        versionCode @@VCODE@@
+        versionName "@@VNAME@@"
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}

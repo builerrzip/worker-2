@@ -1,0 +1,121 @@
+# Dibuat oleh Apk Builder. Jangan ubah nama file, aplikasi memanggil workflow ini lewat API.
+name: "APKB v2 slot 000"
+run-name: "apkb ${{ inputs.job_id }} slot 000 v2"
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id"
+        required: true
+        type: string
+      type:
+        description: "html, web, flutter atau native"
+        required: false
+        default: "html"
+        type: string
+      mode:
+        description: "release atau debug"
+        required: false
+        default: "release"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      APKB_VER: "v2"
+      APKB_SLOT: "000"
+      APKB_GRADLE: "9.3.1"
+      APKB_AGP: "9.1.1"
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout job data
+        uses: actions/checkout@v4
+        with:
+          ref: apkb-jobs
+          path: .jobs
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Read job
+        id: cfg
+        run: bash .apkb/build.sh prepare
+
+      - name: Fetch source
+        run: bash .apkb/build.sh fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        if: steps.cfg.outputs.flutter == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+          cache: true
+
+      - name: Setup Gradle
+        if: steps.cfg.outputs.gradle == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Android SDK
+        run: bash .apkb/build.sh sdk
+
+      - name: Build APK
+        run: bash .apkb/build.sh build
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.job_id }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-${{ inputs.job_id }}
+          path: out
+
+      - name: Publish release
+        run: bash .apkb/build.sh publish
+
+      - name: Housekeeping
+        continue-on-error: true
+        run: bash .apkb/build.sh clean
