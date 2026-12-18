@@ -362,14 +362,15 @@ publish() {
     title="$(jq -r '.name + " (" + .mode + ")"' "$OUT/meta.json")"
   fi
   shopt -s nullglob
-  local files=("$OUT"/*.apk)
-  [ "${#files[@]}" -gt 0 ] || die "tidak ada APK untuk dirilis"
+  local files=("$OUT"/*.apk "$OUT"/*.exe "$OUT"/*.AppImage "$OUT"/*.deb "$OUT"/*.dmg)
+  [ "${#files[@]}" -gt 0 ] || die "tidak ada berkas hasil build untuk dirilis"
   gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
     --title "$title" --notes "Dibuat oleh Apk Builder. Job $JOB_ID" --prerelease
   # hapus sumber sementara kalau ada
   gh release delete "src-$JOB_ID" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag > /dev/null 2>&1 || true
   # salinan kedua di branch apkb-jobs supaya web bisa mengunduh tanpa terhalang CORS (maks 95 MB)
-  mirror_apk "${files[0]}" || echo "::warning::salinan APK untuk unduhan web dilewati"
+  local f
+  for f in "${files[@]}"; do mirror_apk "$f" || echo "::warning::salinan $(basename "$f") untuk unduhan web dilewati"; done
 }
 
 # Menaruh APK di branch apkb-jobs pada apk/<job>.apk. API contents GitHub boleh dibaca dari browser,
@@ -385,9 +386,9 @@ mirror_apk() {
     if git -c http.extraheader="$auth" clone --quiet --depth 1 --branch apkb-jobs "$url" "$dir" 2> /dev/null; then :; else
       git init --quiet "$dir" && git -C "$dir" checkout --quiet -b apkb-jobs && git -C "$dir" remote add origin "$url"
     fi
-    mkdir -p "$dir/apk" && cp "$f" "$dir/apk/$JOB_ID.apk"
+    mkdir -p "$dir/apk/$JOB_ID" && cp "$f" "$dir/apk/$JOB_ID/$(basename "$f")"
     git -C "$dir" add apk
-    git -C "$dir" -c user.name="apk-builder" -c user.email="apk-builder@users.noreply.github.com" commit --quiet -m "apk $JOB_ID" || return 0
+    git -C "$dir" -c user.name="apk-builder" -c user.email="apk-builder@users.noreply.github.com" commit --quiet -m "apk $JOB_ID $(basename "$f")" || return 0
     if git -C "$dir" -c http.extraheader="$auth" push --quiet origin apkb-jobs 2> /dev/null; then rm -rf "$dir"; return 0; fi
     rm -rf "$dir"; sleep $((i * 3))
   done
@@ -415,9 +416,10 @@ prune_mirror() {
   auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
   dir="$(mktemp -d)"
   git -c http.extraheader="$auth" clone --quiet --branch apkb-jobs "https://github.com/$GITHUB_REPOSITORY.git" "$dir" 2> /dev/null || return 0
-  for f in "$dir"/apk/*.apk; do
+  for f in "$dir"/apk/*.apk "$dir"/apk/*/*; do
     [ -f "$f" ] || continue
-    [ "$(git -C "$dir" log -1 --format=%ct -- "apk/$(basename "$f")")" -lt "$cutoff" ] && { git -C "$dir" rm --quiet "apk/$(basename "$f")"; n=$((n + 1)); }
+    local rel="${f#"$dir"/}"
+    [ "$(git -C "$dir" log -1 --format=%ct -- "$rel")" -lt "$cutoff" ] && { git -C "$dir" rm --quiet "$rel"; n=$((n + 1)); }
   done
   if [ "$n" -gt 0 ]; then
     git -C "$dir" -c user.name="apk-builder" -c user.email="apk-builder@users.noreply.github.com" commit --quiet -m "prune apk" &&

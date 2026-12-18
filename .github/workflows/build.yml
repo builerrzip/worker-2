@@ -31,6 +31,11 @@ on:
         required: false
         default: "0"
         type: string
+      platform:
+        description: "android, windows, linux atau macos"
+        required: false
+        default: "android"
+        type: string
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ permissions:
 jobs:
   build:
     name: Build
+    if: ${{ inputs.platform == 'android' || inputs.platform == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -101,9 +107,53 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # Aplikasi desktop (HTML dan Web2APK saja). Dijalankan di runner sesuai sistem operasinya.
+  desktop:
+    name: Desktop
+    if: ${{ inputs.platform == 'windows' || inputs.platform == 'linux' || inputs.platform == 'macos' }}
+    runs-on: ${{ inputs.platform == 'windows' && 'windows-latest' || inputs.platform == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      APKB_PLATFORM: ${{ inputs.platform }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout job data
+        uses: actions/checkout@v4
+        with:
+          ref: apkb-jobs
+          path: .jobs
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build desktop
+        run: node .apkb/desktop.mjs
+
+      - name: Upload desktop
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.job_id }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: build
+    needs: [build, desktop]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.desktop.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -117,10 +167,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download APK
+      - name: Download build
         uses: actions/download-artifact@v4
         with:
-          name: apk-${{ inputs.job_id }}
+          pattern: "*-${{ inputs.job_id }}"
+          merge-multiple: true
           path: out
 
       - name: Publish release
